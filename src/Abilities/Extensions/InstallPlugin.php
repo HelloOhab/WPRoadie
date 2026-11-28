@@ -98,7 +98,7 @@ final class InstallPlugin extends AbilityBase {
 		$warning = '';
 		if ( ! empty( $input['activate'] ) ) {
 			$this->add_undo( Undo::plugin_state( $file ) );
-			$activated = Installer::activate( $file );
+			$activated = Installer::activate_fresh( $file );
 			if ( is_wp_error( $activated ) ) {
 				$warning = sprintf(
 					/* translators: %s: error message. */

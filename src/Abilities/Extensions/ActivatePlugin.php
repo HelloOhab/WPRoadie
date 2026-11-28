@@ -69,7 +69,7 @@ final class ActivatePlugin extends AbilityBase {
 		}
 
 		$this->add_undo( Undo::plugin_state( $file ) );
-		$activated = Installer::activate( $file );
+		$activated = Installer::activate_fresh( $file );
 		if ( is_wp_error( $activated ) ) {
 			return $activated;
 		}

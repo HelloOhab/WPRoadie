@@ -679,12 +679,15 @@ final class RankMath {
 		}
 		if ( '' === $effective['description'] ) {
 			$issues[] = 'no description';
-		} elseif ( ! isset( $stored['description'] ) ) {
-			$issues[] = 'description from template';
-		} elseif ( mb_strlen( $effective['description'] ) > self::DESCRIPTION_LENGTH ) {
-			$issues[] = 'description too long';
-		} elseif ( mb_strlen( $effective['description'] ) < 50 ) {
-			$issues[] = 'description short';
+		} else {
+			if ( ! isset( $stored['description'] ) ) {
+				$issues[] = 'description from template';
+			}
+			if ( mb_strlen( $effective['description'] ) > self::DESCRIPTION_LENGTH ) {
+				$issues[] = 'description too long';
+			} elseif ( isset( $stored['description'] ) && mb_strlen( $effective['description'] ) < 50 ) {
+				$issues[] = 'description short';
+			}
 		}
 		if ( empty( $stored['focus_keywords'] ) ) {
 			$issues[] = 'no focus keyword';

@@ -505,3 +505,34 @@ wproadie_test(
 		wproadie_assert( ! array_key_exists( 'two-factor/two-factor.php', get_plugins() ) );
 	}
 );
+
+wproadie_test(
+	'activation runs in a fresh request: a plugin whose activation code crashes cannot kill the tool',
+	function () {
+		$dir = WP_PLUGIN_DIR . '/wproadie-test-crash';
+		wp_mkdir_p( $dir );
+		file_put_contents( // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			$dir . '/wproadie-test-crash.php',
+			"<?php\n/**\n * Plugin Name: WPRoadie Test Crash\n */\nadd_action( 'activated_plugin', function ( \$plugin ) {\n\tif ( false !== strpos( (string) \$plugin, 'wproadie-test-crash' ) ) {\n\t\twproadie_test_crash_undefined_function();\n\t}\n} );\n"
+		);
+		$file = 'wproadie-test-crash/wproadie-test-crash.php';
+		try {
+			wp_clean_plugins_cache( false );
+			$result = wproadie_call( 'activate-plugin', array( 'plugin' => $file ) );
+			wproadie_assert( ! is_wp_error( $result ), 'the tool answers: ' . ( is_wp_error( $result ) ? $result->get_error_message() : '' ) );
+			wproadie_assert_same( true, $result['active'], 'WordPress marked it active before the hook crashed' );
+			wproadie_assert( ! empty( $result['warning'] ) && false !== strpos( $result['warning'], 'crashed' ), 'and the crash is reported: ' . ( $result['warning'] ?? '' ) );
+
+			deactivate_plugins( $file, true );
+			// Without the fresh request the same crash would end this very process.
+			add_filter( 'wproadie_activate_in_fresh_request', '__return_false' );
+			wproadie_assert_same( false, apply_filters( 'wproadie_activate_in_fresh_request', true, $file ) );
+			remove_filter( 'wproadie_activate_in_fresh_request', '__return_false' );
+		} finally {
+			deactivate_plugins( $file, true );
+			unlink( $dir . '/wproadie-test-crash.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+			rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+			wp_clean_plugins_cache( false );
+		}
+	}
+);
