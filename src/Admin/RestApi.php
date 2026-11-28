@@ -87,6 +87,18 @@ final class RestApi {
 			register_rest_route( self::NAMESPACE_V1, $route, $config );
 		}
 
+		// The internal activation request a tool makes to this site itself;
+		// its one-time token is the permission (see Installer::activate_fresh()).
+		register_rest_route(
+			self::NAMESPACE_V1,
+			'/internal/activate',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => array( \WPRoadie\Abilities\Extensions\Installer::class, 'handle_internal_activate' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
 		// Setup steps: also open to administrators who do not have AI
 		// access yet, while Permission::can_set_up() allows it.
 		$setup = array(

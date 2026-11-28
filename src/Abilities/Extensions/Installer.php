@@ -289,6 +289,17 @@ final class Installer {
 					),
 				);
 			}
+			if ( is_plugin_active( $plugin_file ) ) {
+				// WordPress marks the plugin active before activated_plugin runs:
+				// a crash there leaves it active, so say that rather than "failed".
+				return array(
+					'warning' => sprintf(
+						/* translators: %s: error message. */
+						__( 'The plugin is active, but its activation code crashed afterwards: %s. Check the site works, and the plugin\'s own setup.', 'wproadie' ),
+						self::plain( $result->get_error_message() )
+					),
+				);
+			}
 			return new WP_Error(
 				'wproadie_activation_failed',
 				sprintf(
@@ -300,6 +311,127 @@ final class Installer {
 			);
 		}
 		return array();
+	}
+
+	/** One-time tokens for the internal activation request. */
+	const ACTIVATE_TRANSIENT = 'wproadie_activate_';
+
+	/**
+	 * Activates a plugin in a fresh request to this site, the way wp-admin
+	 * does: the plugin's activation code runs in its own process, so a
+	 * fatal error there (one plugin's activation hook crashed on a client
+	 * site) cannot cut off the tool's own response, its audit record or
+	 * its undo. Falls back to activating in this request when the site
+	 * cannot reach itself.
+	 *
+	 * @return array|WP_Error Like activate(): an array (maybe with a warning) or an error.
+	 */
+	public static function activate_fresh( string $plugin_file ) {
+		$syntax = self::check_plugin_syntax( $plugin_file );
+		if ( is_wp_error( $syntax ) ) {
+			return $syntax;
+		}
+		/**
+		 * Filters whether plugins are activated in a separate request.
+		 *
+		 * @param bool   $fresh       Default true.
+		 * @param string $plugin_file Plugin being activated.
+		 */
+		if ( ! apply_filters( 'wproadie_activate_in_fresh_request', true, $plugin_file ) ) {
+			return self::activate( $plugin_file );
+		}
+
+		$token = wp_generate_password( 40, false );
+		set_transient(
+			self::ACTIVATE_TRANSIENT . $token,
+			array(
+				'plugin' => $plugin_file,
+				'user'   => get_current_user_id(),
+			),
+			2 * MINUTE_IN_SECONDS
+		);
+		$response = wp_remote_post(
+			rest_url( 'wproadie/v1/internal/activate' ),
+			array(
+				'timeout'     => 60,
+				'redirection' => 0,
+				'sslverify'   => apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own filter for requests to this site.
+				'headers'     => array(
+					'Content-Type'     => 'application/json',
+					'X-WPRoadie-Probe' => '1',
+				),
+				'body'        => (string) wp_json_encode( array( 'token' => $token ) ),
+			)
+		);
+		delete_transient( self::ACTIVATE_TRANSIENT . $token );
+
+		if ( is_wp_error( $response ) ) {
+			// The site cannot reach itself (a firewall, a login wall): activate here.
+			return self::activate( $plugin_file );
+		}
+		$status = (int) wp_remote_retrieve_response_code( $response );
+		$body   = (string) wp_remote_retrieve_body( $response );
+		$data   = json_decode( $body, true );
+		if ( 200 === $status && is_array( $data ) && array_key_exists( 'activated', $data ) ) {
+			if ( ! empty( $data['error'] ) ) {
+				return new WP_Error( 'wproadie_activation_failed', (string) $data['error'], array( 'status' => 500 ) );
+			}
+			return ! empty( $data['warning'] ) ? array( 'warning' => (string) $data['warning'] ) : array();
+		}
+
+		// The activation request died (a fatal error in the plugin's activation
+		// code). WordPress marks a plugin active before its activated_plugin
+		// hooks run, so it may be active all the same.
+		wp_cache_delete( 'active_plugins', 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+		$excerpt = substr( trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( $body ) ) ), 0, 300 );
+		if ( is_plugin_active( $plugin_file ) ) {
+			return array(
+				'warning' => sprintf(
+					/* translators: 1: HTTP status, 2: start of the response. */
+					__( 'The plugin is active, but its activation code crashed after activating (HTTP %1$d). Check the site works, and the plugin\'s own setup. %2$s', 'wproadie' ),
+					$status,
+					$excerpt
+				),
+			);
+		}
+		return new WP_Error(
+			'wproadie_activation_failed',
+			sprintf(
+				/* translators: 1: HTTP status, 2: start of the response. */
+				__( 'Activation crashed (HTTP %1$d) and the plugin is not active. %2$s', 'wproadie' ),
+				$status,
+				$excerpt
+			),
+			array( 'status' => 500 )
+		);
+	}
+
+	/**
+	 * The internal activation request: one-time token in, activation result out.
+	 *
+	 * @param \WP_REST_Request $request Request with a JSON body { token }.
+	 * @return \WP_REST_Response|WP_Error
+	 */
+	public static function handle_internal_activate( $request ) {
+		$token = (string) $request->get_param( 'token' );
+		$job   = '' !== $token && preg_match( '/^[A-Za-z0-9]{40}$/', $token ) ? get_transient( self::ACTIVATE_TRANSIENT . $token ) : false;
+		if ( ! is_array( $job ) || empty( $job['plugin'] ) ) {
+			return new WP_Error( 'wproadie_forbidden', 'Unknown activation request.', array( 'status' => 403 ) );
+		}
+		delete_transient( self::ACTIVATE_TRANSIENT . $token );
+		if ( ! empty( $job['user'] ) ) {
+			wp_set_current_user( (int) $job['user'] );
+		}
+		self::load();
+		$result = self::activate( (string) $job['plugin'] );
+		$out    = array( 'activated' => ! is_wp_error( $result ) );
+		if ( is_wp_error( $result ) ) {
+			$out['error'] = $result->get_error_message();
+		} elseif ( ! empty( $result['warning'] ) ) {
+			$out['warning'] = $result['warning'];
+		}
+		return rest_ensure_response( $out );
 	}
 
 	/**
