@@ -1028,6 +1028,48 @@ wproadie_test(
 );
 
 wproadie_test(
+	'wp wproadie hq connect sets the mode and grants an admin in the same command',
+	function () {
+		$previous_mode = \WPRoadie\Safety\Settings::get( 'mode' );
+		$admin         = get_user_by( 'login', 'admin' );
+		$fake          = function () {
+			return array(
+				'headers'  => array(),
+				'body'     => '{"ok":true}',
+				'response' => array(
+					'code'    => 200,
+					'message' => '',
+				),
+				'cookies'  => array(),
+			);
+		};
+		add_filter( 'pre_http_request', $fake, 10, 3 );
+		ob_start();
+		try {
+			( new \WPRoadie\Hq\HqCliCommand() )->connect(
+				array( hq_test_string() ),
+				array(
+					'mode'         => 'read_only',
+					'grant'        => 'admin',
+					'skip-adapter' => true,
+				)
+			);
+			// WP-CLI writes its messages to the process streams, not the output buffer.
+			wproadie_assert_same( 'read_only', \WPRoadie\Safety\Mode::current(), 'mode set by the command' );
+			wproadie_assert( in_array( (int) $admin->ID, array_map( 'intval', \WPRoadie\Server\Permission::granted_users() ), true ), 'admin granted by the command' );
+			$config = \WPRoadie\Hq\Connection::get();
+			wproadie_assert( is_array( $config ) && 'https://hq.example.test' === $config['url'], 'connected to the test HQ' );
+			$last = \WPRoadie\Hq\Heartbeat::last_result();
+			wproadie_assert( $last && $last['ok'], 'first heartbeat sent' );
+		} finally {
+			ob_end_clean();
+			remove_filter( 'pre_http_request', $fake, 10 );
+			\WPRoadie\Safety\Settings::set( 'mode', $previous_mode );
+		}
+	}
+);
+
+wproadie_test(
 	'teardown: disconnect from the test HQ (saying goodbye first)',
 	function () {
 		$event = null;
